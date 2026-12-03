@@ -1,0 +1,212 @@
+openapi: 3.0.3
+info:
+  title: rainport
+  version: 1.0.0
+  description: HTTP API для репортов о дожде.
+servers:
+  - url: http://localhost:8080
+paths:
+  /v1/rainReports:
+    post:
+      operationId: createRainReport
+      summary: Создать репорт
+      description: >
+        Фронтенд создаёт имя. Сервер приводит UUID имени к нижнему регистру,
+        назначает владельца по X-User-ID и устанавливает время создания.
+      parameters:
+        - $ref: '#/components/parameters/UserID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRainReport'
+      responses:
+        '200':
+          description: Созданный репорт.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Report'
+        '400':
+          $ref: '#/components/responses/InvalidArgument'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '409':
+          description: Имя уже использовалось в текущем процессе, в том числе для удалённого репорта.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      operationId: listRainReports
+      summary: Получить список репортов
+      description: >
+        Публичный список возвращает репорты из указанной ячейки за последний час,
+        включая обе временные границы. Порядок репортов не задан.
+      parameters:
+        - name: geohash
+          in: query
+          required: true
+          description: Геохэш ячейки. Отсутствие, пустое значение и повтор параметра дают 400.
+          schema:
+            type: string
+            pattern: '^[0-9bcdefghjkmnpqrstuvwxyz]{5,7}$'
+          example: u4pruyd
+      responses:
+        '200':
+          description: Массив подходящих репортов. При отсутствии совпадений возвращается пустой массив.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Report'
+        '400':
+          $ref: '#/components/responses/InvalidArgument'
+  /v1/rainReports/{name}:
+    delete:
+      operationId: deleteRainReport
+      summary: Удалить свой репорт
+      parameters:
+        - $ref: '#/components/parameters/UserID'
+        - name: name
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ReportName'
+      responses:
+        '200':
+          description: Репорт удалён.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+              example: {}
+        '400':
+          $ref: '#/components/responses/InvalidArgument'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          description: Репорт принадлежит другому пользователю.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Активный репорт с таким именем отсутствует.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  parameters:
+    UserID:
+      name: X-User-ID
+      in: header
+      required: true
+      description: >
+        Один UUID пользователя. Заголовок имитирует результат аутентификации.
+        Принимаются шестнадцатеричные цифры в обоих регистрах и внешние пробелы.
+      schema:
+        type: string
+        format: uuid
+      example: 37f27175-82b5-48ef-a45b-ea97d2aba445
+  responses:
+    InvalidArgument:
+      description: Некорректное тело запроса, имя репорта или параметры списка.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthenticated:
+      description: Заголовок X-User-ID отсутствует, повторяется или содержит неверное значение.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+          example: 'Mock realm="rainport"'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    ReportName:
+      type: string
+      pattern: '^user-report_[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$'
+      example: user-report_ee925f7e-8754-45ab-8c75-0f47e2d59ca1
+    Latitude:
+      type: number
+      format: double
+      minimum: -90
+      maximum: 90
+      example: 57.64911
+    Longitude:
+      type: number
+      format: double
+      minimum: -180
+      maximum: 180
+      example: 10.40744
+    CreateRainReport:
+      type: object
+      required: [name, latitude, longitude]
+      properties:
+        name:
+          $ref: '#/components/schemas/ReportName'
+        latitude:
+          $ref: '#/components/schemas/Latitude'
+        longitude:
+          $ref: '#/components/schemas/Longitude'
+    Report:
+      type: object
+      required: [name, userId, latitude, longitude, createTime]
+      properties:
+        name:
+          $ref: '#/components/schemas/ReportName'
+        userId:
+          type: string
+          format: uuid
+          example: 37f27175-82b5-48ef-a45b-ea97d2aba445
+        latitude:
+          $ref: '#/components/schemas/Latitude'
+        longitude:
+          $ref: '#/components/schemas/Longitude'
+        createTime:
+          type: string
+          format: date-time
+          description: Время создания по часам сервера в UTC.
+          example: '2026-12-03T09:00:00Z'
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, status, message, details]
+          properties:
+            code:
+              type: integer
+              description: HTTP-статус ответа.
+            status:
+              type: string
+              enum: [INVALID_ARGUMENT, UNAUTHENTICATED, PERMISSION_DENIED, NOT_FOUND, ALREADY_EXISTS]
+            message:
+              type: string
+              minLength: 1
+            details:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: ['@type', reason, domain]
+                properties:
+                  '@type':
+                    type: string
+                    example: type.googleapis.com/google.rpc.ErrorInfo
+                  reason:
+                    type: string
+                    example: INVALID_ARGUMENT
+                  domain:
+                    type: string
+                    example: rainport.example.com
